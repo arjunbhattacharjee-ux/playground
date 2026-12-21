@@ -230,7 +230,7 @@ export default function BollywoodPictionary() {
         });
         return;
       }
-      const cutoff = Date.now() - 22000;
+      const cutoff = Date.now() - 180000; // 3-min grace: phone lock / app switch shouldn't log a player out
       let changed = false;
       s.players.forEach((p) => {
         if (p.connected && (lastSeenRef.current.get(p.id) || 0) < cutoff) changed = true;
@@ -269,6 +269,10 @@ export default function BollywoodPictionary() {
           return;
         }
         lastSeenRef.current.set(senderId, Date.now());
+        if (msg.type === "ping") {
+          const existing = s.players.find((p) => p.id === senderId);
+          if (existing && !existing.connected) updateHost((d) => { const p = d.players.find((pl) => pl.id === senderId); if (p) p.connected = true; });
+        }
         if (msg.type === "hello" && typeof msg.name === "string") {
           updateHost((d) => {
             const existing = d.players.find((p) => p.id === senderId);
@@ -407,6 +411,10 @@ export default function BollywoodPictionary() {
         }
       }, 8000);
       timersRef.current.push(helloTimer, heartbeat);
+      const onReturn = () => { if (document.visibilityState === "visible") hello(); };
+      document.addEventListener("visibilitychange", onReturn);
+      window.addEventListener("focus", onReturn);
+      window.addEventListener("online", onReturn);
 
       const timeout = setTimeout(() => {
         if (!acknowledged) {
@@ -534,7 +542,8 @@ export default function BollywoodPictionary() {
     const s = hostStateRef.current;
     if (!s) return;
     const connected = s.players.filter((p) => p.connected);
-    if (connected.length < 2) { setError("You need at least 2 players in the room to start."); return; }
+    if (s.players.length < 2) { setError("You need at least 2 players in the room to start."); return; }
+    if (connected.length < 1) { setError("All players are away right now — wait for one to come back, then start."); return; }
     setError(null);
     // Next drawer in join order after the previous drawer.
     let nextDrawer = connected[0];
@@ -747,7 +756,7 @@ export default function BollywoodPictionary() {
           <div className="panel">
             <h2>{isTv ? "Waiting for the host to start…" : role === "host" ? "Your room is ready 🎬" : `You're in, ${me?.name || "player"}!`}</h2>
             <p className="muted">
-              Host: <strong>{display.hostName}</strong> · {display.players.filter((p) => p.connected).length} player(s) in · {display.tvCount} TV screen(s)
+              Host: <strong>{display.hostName}</strong> · {display.players.length} player(s) in · {display.tvCount} TV screen(s)
             </p>
             {!isTv && (
               <div className="share-box">
@@ -811,9 +820,12 @@ No sign-up — just add your name.`)}`}
                     ))}
                   </div>
                 </div>
-                <button className="btn btn-gold game-cta" onClick={startRound} disabled={display.players.filter((p) => p.connected).length < 2}>
-                  {display.players.filter((p) => p.connected).length < 2 ? "Waiting for 2+ players…" : display.round > 0 ? "Start next round →" : "Start first round →"}
+                <button className="btn btn-gold game-cta" onClick={startRound} disabled={display.players.length < 2 || display.players.filter((p) => p.connected).length < 1}>
+                  {display.players.length < 2 ? "Waiting for 2+ players…" : display.players.filter((p) => p.connected).length < 1 ? "Players away — waiting for one to return…" : display.round > 0 ? "Start next round →" : "Start first round →"}
                 </button>
+                {display.players.length >= 2 && display.players.some((p) => !p.connected) && display.players.some((p) => p.connected) && (
+                  <p className="muted small">Someone is away — you can still start. They'll rejoin the round when they come back.</p>
+                )}
                 {display.round > 0 && (
                   <button className="pill danger" onClick={() => updateHost((d) => { d.players.forEach((p) => { p.score = 0; }); d.usedTitles = []; })}>
                     Reset scores
@@ -832,7 +844,7 @@ No sign-up — just add your name.`)}`}
           <div className="stage-main">
             <div className="stage-head">
               <h2>
-                Round {display.round} · {drawer ? `${drawer.name} is drawing` : ""}
+                Round {display.round} · {drawer ? `${drawer.name} is drawing${drawer.connected ? "" : " (away right now — they rejoin when they return, or skip the movie)"}` : ""}
               </h2>
               {timerBadge}
             </div>
