@@ -52,6 +52,7 @@ const GAME_PATH = "/games/bollywood-pictionary";
 // with the room code can join, so codes should only be shared with players.
 // 443 first: standard HTTPS port passes restrictive networks/firewalls.
 const BROKER_URLS = [
+  "wss://mqtt.iotbhai.io:443/mqtt",
   "wss://mqtt.eclipseprojects.io:443/mqtt",
   "wss://broker.emqx.io:8084/mqtt",
   "wss://broker.hivemq.com:8884/mqtt",
