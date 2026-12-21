@@ -107,6 +107,7 @@ export default function BollywoodPictionary() {
   const [role, setRole] = useState<Role | null>(null);
   const [tab, setTab] = useState<"create" | "join" | "tv">("create");
   const [pairQrUrl, setPairQrUrl] = useState<string | null>(null);
+  const [pairCode, setPairCode] = useState<string | null>(null);
   const [pairParam, setPairParam] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [joinCode, setJoinCode] = useState("");
@@ -497,6 +498,7 @@ export default function BollywoodPictionary() {
   useEffect(() => {
     if (tab !== "tv" || role) return;
     const code = makeRoomCode();
+    setPairCode(code);
     let client: Awaited<ReturnType<typeof connectBroker>> | null = null;
     let cancelled = false;
     QRCode.toDataURL(`${window.location.origin}${GAME_PATH}?pair=${code}`, {
@@ -712,6 +714,7 @@ export default function BollywoodPictionary() {
                 )}
                 <p><strong>Host: scan this with your phone</strong></p>
                 <p className="muted small">Create your room on your phone and this TV connects automatically. Waiting for host…</p>
+                {pairCode && <p className="muted small">Pairing code: <strong>{pairCode}</strong></p>}
               </div>
               <p className="muted small pair-or">— or enter the room code —</p>
               <label>Room code
