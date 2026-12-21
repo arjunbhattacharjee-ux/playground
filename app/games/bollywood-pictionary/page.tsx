@@ -269,9 +269,19 @@ export default function BollywoodPictionary() {
         if (msg.type === "hello" && typeof msg.name === "string") {
           updateHost((d) => {
             const existing = d.players.find((p) => p.id === senderId);
+            // Reclaim an away seat with the same name (e.g. player closed the
+            // tab and rejoined) so scores carry over without a duplicate.
+            const awaySeat = !existing
+              ? d.players.find((p) => !p.connected && p.name.toLowerCase() === msg.name.trim().toLowerCase())
+              : undefined;
             if (existing) {
               existing.connected = true;
               existing.name = msg.name.slice(0, 24) || existing.name;
+            } else if (awaySeat) {
+              if (d.drawerId === awaySeat.id) d.drawerId = senderId;
+              if (d.lastDrawerId === awaySeat.id) d.lastDrawerId = senderId;
+              awaySeat.id = senderId;
+              awaySeat.connected = true;
             } else {
               d.players.push({ id: senderId, name: msg.name.slice(0, 24) || "Player", score: 0, connected: true });
             }
@@ -724,8 +734,13 @@ export default function BollywoodPictionary() {
                   </div>
                 </div>
                 <button className="btn btn-gold game-cta" onClick={startRound} disabled={display.players.filter((p) => p.connected).length < 2}>
-                  {display.players.filter((p) => p.connected).length < 2 ? "Waiting for 2+ players…" : "Start first round →"}
+                  {display.players.filter((p) => p.connected).length < 2 ? "Waiting for 2+ players…" : display.round > 0 ? "Start next round →" : "Start first round →"}
                 </button>
+                {display.round > 0 && (
+                  <button className="pill danger" onClick={() => updateHost((d) => { d.players.forEach((p) => { p.score = 0; }); d.usedTitles = []; })}>
+                    Reset scores
+                  </button>
+                )}
               </div>
             )}
             {role === "player" && <p className="muted">The host will start the round. When it&rsquo;s your turn, the movie appears here and you draw on your phone.</p>}
@@ -856,7 +871,7 @@ export default function BollywoodPictionary() {
                   <button className="pill" onClick={() => updateHost((d) => { d.phase = "lobby"; d.drawerId = null; d.movie = null; d.lastResult = null; })}>
                     Back to lobby
                   </button>
-                  <button className="pill danger" onClick={() => updateHost((d) => { d.players.forEach((p) => { p.score = 0; }); d.round = 0; d.usedTitles = []; })}>
+                  <button className="pill danger" onClick={() => updateHost((d) => { d.players.forEach((p) => { p.score = 0; }); d.usedTitles = []; })}>
                     Reset scores
                   </button>
                 </div>
