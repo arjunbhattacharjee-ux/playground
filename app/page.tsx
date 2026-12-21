@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { copy, destinations, games, type Destination } from "@/lib/content";
 import { DestinationArt, Flags, GameIcon, GlobeMark, WorldMap } from "@/components/art";
 
@@ -9,6 +9,10 @@ export default function Home() {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [countryImages, setCountryImages] = useState<Record<string, string>>({});
+  useEffect(() => {
+    import("@/lib/country-images").then((m) => setCountryImages(m.countryImages)).catch(() => {});
+  }, []);
 
   const q = query.trim().toLowerCase();
   const visibleDestinations = useMemo(
@@ -37,6 +41,7 @@ export default function Home() {
         <nav className={`main-nav ${menuOpen ? "open" : ""}`} aria-label="Primary">
           <a className="active" href="#live-games">Games</a>
           <a href="#destinations">Countries</a>
+          <a href="/passport">Your Game Passport</a>
         </nav>
 
         <div className="header-actions">
@@ -57,7 +62,16 @@ export default function Home() {
             onClick={() => setNotice("Create Avatar is under construction — right now you can only play as a guest. No sign-up needed: pick a live game and just add your name in the room.")}
             aria-label="Create Avatar (under construction — guest play only for now)"
           >
-            <span className="guest-avatar" aria-hidden="true">◯</span> Create Avatar
+            <svg className="avatar-icon" viewBox="0 0 48 48" width="34" height="34" aria-hidden="true">
+              <circle cx="24" cy="24" r="22" fill="#12315c" stroke="#d9a441" strokeWidth="2.5" />
+              <path d="M10 42c2.5-6 7.5-9 14-9s11.5 3 14 9" fill="#2e8b57" />
+              <circle cx="24" cy="21" r="9" fill="#f2c79b" />
+              <path d="M15 20c-1-7 4-11 9-11s10 4 9 11c-2.5-4-5.5-5.5-9-5.5S17.5 16 15 20Z" fill="#26324a" />
+              <rect x="15.5" y="20" width="7" height="4.6" rx="2.3" fill="#101c2e" />
+              <rect x="25.5" y="20" width="7" height="4.6" rx="2.3" fill="#101c2e" />
+              <path d="M22.5 21.6h3" stroke="#101c2e" strokeWidth="1.6" />
+              <path d="M20.5 28c1.2 1.4 2.4 2 3.5 2s2.3-.6 3.5-2" fill="none" stroke="#8a5a2e" strokeWidth="1.8" strokeLinecap="round" />
+            </svg> Create Avatar
           </button>
           <button className="menu-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label="Toggle menu">
             ☰
@@ -83,8 +97,9 @@ export default function Home() {
               onClick={() => setSelected(d)}
               aria-label={`Select ${d.stampName}`}
             >
-              <span className="pin-dot" />
-              <span className={`pin-label ${d.pin.labelSide}`}>{d.stampName}</span>
+              <span className="pin-icon">
+                <GameIcon icon={d.id === "west-africa" ? "oware" : d.id === "philippines" ? "sungka" : d.id === "south-korea" ? "yut" : "charades"} />
+              </span>
             </button>
           ))}
         </div>
@@ -150,7 +165,14 @@ export default function Home() {
                 onClick={() => setSelected(d)}
                 aria-pressed={selected.id === d.id}
               >
-                <span className="destination-art"><DestinationArt art={d.art} /></span>
+                <span className="destination-art">
+                  {countryImages[d.id] ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={countryImages[d.id]} alt={`${d.name} scenery`} loading="lazy" />
+                  ) : (
+                    <DestinationArt art={d.art} />
+                  )}
+                </span>
                 <span className="destination-flags"><Flags id={d.id} /></span>
                 <span className="destination-meta">
                   <span>
@@ -163,22 +185,34 @@ export default function Home() {
             ))}
           </div>
         )}
-        <p className="selected-intro" aria-live="polite">
-          <strong>{selected.name}.</strong> {selected.intro}
-        </p>
+        <div className="country-panel" key={selected.id} aria-live="polite">
+          <div className="country-panel-head">
+            <span className="country-panel-flags"><Flags id={selected.id} /></span>
+            <div>
+              <h3>{selected.name}</h3>
+              <p>{selected.intro}</p>
+            </div>
+          </div>
+          <ul className="country-games">
+            {games.filter((g) => g.destination === selected.name).map((g) => (
+              <li key={g.id} className="country-game">
+                <span className="country-game-icon"><GameIcon icon={g.icon} /></span>
+                <span className="country-game-text">
+                  <strong>{g.name}</strong>
+                  <small>{g.players}</small>
+                </span>
+                {g.href ? (
+                  <a className="btn btn-gold small-btn" href={g.href}>Play now <span aria-hidden="true">→</span></a>
+                ) : (
+                  <button className="soon-pill" onClick={() => comingSoon(g.name)}>Coming soon</button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
       </section>
 
 
-      <section className="section how">
-        <p className="eyebrow">How it works</p>
-        <h2>One passport. Every table you sit at.</h2>
-        <ol className="steps">
-          <li><span>1</span><h3>Choose a country</h3><p>Start with West Africa, the Philippines, India or South Korea.</p></li>
-          <li><span>2</span><h3>Learn the game</h3><p>A short tutorial and a cultural note reviewed by local advisors.</p></li>
-          <li><span>3</span><h3>Play your way</h3><p>Invite friends with a link, wherever they are — or play against the computer when you&rsquo;re solo.</p></li>
-          <li><span>4</span><h3>Earn the stamp</h3><p>Qualifying play earns a country stamp. Stamps are earned, never bought.</p></li>
-        </ol>
-      </section>
 
       <section className="section promise">
         <div>
@@ -213,6 +247,7 @@ export default function Home() {
         <nav aria-label="Footer">
           <a href="#live-games">Games</a>
           <a href="#destinations">Countries</a>
+          <a href="/passport">Your Game Passport</a>
         </nav>
       </footer>
     </main>
