@@ -2,14 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import type { DataConnection, Peer } from "peerjs";
+import type { MqttClient } from "mqtt";
 import DrawingCanvas, { type CanvasApi, type Segment } from "@/components/DrawingCanvas";
 import { GlobeMark } from "@/components/art";
 import {
   isCorrectGuess,
   makeRoomCode,
   movieHint,
-  peerIdForRoom,
   pickMovie,
   type Difficulty,
   type Movie,
@@ -46,17 +45,13 @@ type Guess = { id: string; playerId: string; name: string; text: string; correct
 
 const COLORS = ["#1b2a4a", "#c63b3b", "#e07b2a", "#d9a441", "#2e8b57", "#2470a0", "#7a4a9e", "#e5639e"];
 const GAME_PATH = "/games/bollywood-pictionary";
-// STUN + TURN relays so phones/TVs can connect across home Wi-Fi and mobile
-// networks where a direct peer connection is blocked by NAT.
-const PEER_CONFIG = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
-    { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
-    { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" },
-  ],
-};
+
+// Rooms relay through a public MQTT broker over secure WebSockets. This works
+// across home Wi-Fi and mobile networks without accounts or a game server;
+// the host device stays authoritative for state, timer and scoring. Anyone
+// with the room code can join, so codes should only be shared with players.
+const BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
+const topicBase = (code: string) => `pwg/bp/v1/${code.toUpperCase()}`;
 
 function toPublic(state: HostState, includeMovie: boolean): PublicState {
   const { movie, usedTitles: _u, lastDrawerId: _l, ...rest } = state;
@@ -65,6 +60,32 @@ function toPublic(state: HostState, includeMovie: boolean): PublicState {
     movieTitle: includeMovie && movie ? movie.title : state.phase === "reveal" && movie ? movie.title : null,
     hint: movie ? movieHint(movie) : null,
   };
+}
+
+async function connectBroker(clientId: string): Promise<MqttClient> {
+  const mqtt = (await import("mqtt")).default;
+  return new Promise((resolve, reject) => {
+    const client = mqtt.connect(BROKER_URL, {
+      clientId,
+      clean: true,
+      connectTimeout: 10000,
+      reconnectPeriod: 2000,
+      keepalive: 30,
+    });
+    const timer = setTimeout(() => {
+      client.end(true);
+      reject(new Error("broker-timeout"));
+    }, 12000);
+    client.once("connect", () => {
+      clearTimeout(timer);
+      resolve(client);
+    });
+    client.once("error", (err) => {
+      clearTimeout(timer);
+      client.end(true);
+      reject(err);
+    });
+  });
 }
 
 export default function BollywoodPictionary() {
@@ -89,19 +110,22 @@ export default function BollywoodPictionary() {
   const [brushWidth, setBrushWidth] = useState(8);
   const [erasing, setErasing] = useState(false);
 
-  const peerRef = useRef<Peer | null>(null);
-  const hostConnsRef = useRef<Map<string, { conn: DataConnection; role: Role; playerId?: string }>>(new Map());
-  const clientConnRef = useRef<DataConnection | null>(null);
+  const mqttRef = useRef<MqttClient | null>(null);
+  const roomCodeRef = useRef<string>("");
   const hostStateRef = useRef<HostState | null>(null);
+  const clientStateRef = useRef<PublicState | null>(null);
   const canvasApiRef = useRef<CanvasApi | null>(null);
   const pendingSegmentsRef = useRef<Segment[]>([]);
+  const myPlayerIdRef = useRef<string>("");
+  const lastSeenRef = useRef<Map<string, number>>(new Map());
+  const tvSeenRef = useRef<Map<string, number>>(new Map());
+  const timersRef = useRef<ReturnType<typeof setInterval>[]>([]);
+  const autoJoinedRef = useRef(false);
+
   const applySegmentBuffered = (seg: Segment) => {
     if (canvasApiRef.current) canvasApiRef.current.applySegment(seg);
     else pendingSegmentsRef.current.push(seg);
   };
-  const myPlayerIdRef = useRef<string>("");
-  const clientStateRef = useRef<PublicState | null>(null);
-  const autoJoinedRef = useRef(false);
 
   const display: PublicState | null = role === "host" && hostState ? toPublic(hostState, true) : clientState;
   const me = display?.players.find((p) => p.id === myPlayerIdRef.current) || null;
@@ -125,13 +149,20 @@ export default function BollywoodPictionary() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [display?.roomCode, role]);
 
-  const broadcast = useCallback((state: HostState) => {
-    hostConnsRef.current.forEach(({ conn, role: connRole, playerId }) => {
-      if (!conn.open) return;
-      const includeMovie = connRole === "player" && playerId === state.drawerId;
-      conn.send({ type: "state", state: toPublic(state, includeMovie) });
-    });
+  const publish = useCallback((topic: string, msg: unknown, qos: 0 | 1 = 0) => {
+    mqttRef.current?.publish(topic, JSON.stringify(msg), { qos });
   }, []);
+
+  const broadcast = useCallback(
+    (state: HostState) => {
+      const base = topicBase(state.roomCode);
+      state.players.forEach((p) => {
+        publish(`${base}/to-${p.id}`, { type: "state", state: toPublic(state, p.id === state.drawerId) }, 1);
+      });
+      publish(`${base}/tv`, { type: "state", state: toPublic(state, false) }, 1);
+    },
+    [publish]
+  );
 
   const updateHost = useCallback(
     (mutate: (draft: HostState) => void) => {
@@ -147,127 +178,162 @@ export default function BollywoodPictionary() {
     [broadcast]
   );
 
-  const relayToOthers = useCallback((msg: unknown, exceptConnId?: string) => {
-    hostConnsRef.current.forEach(({ conn }, connId) => {
-      if (conn.open && connId !== exceptConnId) conn.send(msg);
-    });
-  }, []);
+  const relayToOthers = useCallback(
+    (msg: Record<string, unknown>) => {
+      if (!roomCodeRef.current) return;
+      publish(`${topicBase(roomCodeRef.current)}/all`, { ...msg, senderId: "host" });
+    },
+    [publish]
+  );
 
-  // Host timer expiry
+  const sendToHost = useCallback(
+    (msg: Record<string, unknown>) => {
+      if (!roomCodeRef.current || !mqttRef.current) return;
+      publish(
+        `${topicBase(roomCodeRef.current)}/to-host`,
+        { ...msg, senderId: myPlayerIdRef.current },
+        msg.type === "segment" ? 0 : 1
+      );
+    },
+    [publish]
+  );
+
+  // Host timer expiry + presence pruning
   useEffect(() => {
     if (role !== "host") return;
     const t = setInterval(() => {
       const s = hostStateRef.current;
-      if (s && s.phase === "drawing" && s.endsAt && Date.now() >= s.endsAt) {
+      if (!s) return;
+      if (s.phase === "drawing" && s.endsAt && Date.now() >= s.endsAt) {
         updateHost((d) => {
           d.phase = "reveal";
           d.endsAt = null;
           d.lastResult = "Time's up! Nobody guessed it.";
         });
+        return;
       }
-    }, 500);
+      const cutoff = Date.now() - 22000;
+      let changed = false;
+      s.players.forEach((p) => {
+        if (p.connected && (lastSeenRef.current.get(p.id) || 0) < cutoff) changed = true;
+      });
+      const tvAlive = [...tvSeenRef.current.values()].filter((ts) => ts >= cutoff).length;
+      if (tvAlive !== s.tvCount) changed = true;
+      if (changed) {
+        updateHost((d) => {
+          d.players.forEach((p) => {
+            if ((lastSeenRef.current.get(p.id) || 0) < cutoff) p.connected = false;
+          });
+          d.tvCount = tvAlive;
+        });
+      }
+    }, 1000);
     return () => clearInterval(t);
   }, [role, updateHost]);
 
   const handleHostMessage = useCallback(
-    (conn: DataConnection, msg: any) => {
+    (msg: any) => {
       const s = hostStateRef.current;
-      if (!s || !msg || typeof msg.type !== "string") return;
-      const entry = hostConnsRef.current.get(conn.connectionId);
+      if (!s || !msg || typeof msg.type !== "string" || !msg.senderId) return;
+      const senderId = String(msg.senderId);
+      const base = topicBase(s.roomCode);
 
-      if (msg.type === "hello") {
-        const connRole: Role = msg.role === "tv" ? "tv" : "player";
-        hostConnsRef.current.set(conn.connectionId, { conn, role: connRole, playerId: msg.playerId });
-        if (connRole === "player" && msg.playerId && typeof msg.name === "string") {
+      if (msg.type === "hello" || msg.type === "ping") {
+        if (msg.role === "tv") {
+          tvSeenRef.current.set(senderId, Date.now());
+          if (msg.type === "hello") {
+            updateHost((d) => { d.tvCount = tvSeenRef.current.size; });
+            const latest = hostStateRef.current!;
+            publish(`${base}/tv`, { type: "state", state: toPublic(latest, false) }, 1);
+            const segments = canvasApiRef.current?.getSegments() || [];
+            if (segments.length) publish(`${base}/tv`, { type: "segments", segments }, 1);
+          }
+          return;
+        }
+        lastSeenRef.current.set(senderId, Date.now());
+        if (msg.type === "hello" && typeof msg.name === "string") {
           updateHost((d) => {
-            const existing = d.players.find((p) => p.id === msg.playerId);
+            const existing = d.players.find((p) => p.id === senderId);
             if (existing) {
               existing.connected = true;
               existing.name = msg.name.slice(0, 24) || existing.name;
             } else {
-              d.players.push({ id: msg.playerId, name: msg.name.slice(0, 24) || "Player", score: 0, connected: true });
+              d.players.push({ id: senderId, name: msg.name.slice(0, 24) || "Player", score: 0, connected: true });
             }
           });
-        } else if (connRole === "tv") {
-          updateHost((d) => { d.tvCount = [...hostConnsRef.current.values()].filter((c) => c.role === "tv").length; });
+          const latest = hostStateRef.current!;
+          publish(`${base}/to-${senderId}`, { type: "state", state: toPublic(latest, senderId === latest.drawerId) }, 1);
+          const segments = canvasApiRef.current?.getSegments() || [];
+          if (segments.length) publish(`${base}/to-${senderId}`, { type: "segments", segments }, 1);
         }
-        const latest = hostStateRef.current!;
-        conn.send({
-          type: "state",
-          state: toPublic(latest, connRole === "player" && msg.playerId === latest.drawerId),
-        });
-        const segments = canvasApiRef.current?.getSegments() || [];
-        if (segments.length) conn.send({ type: "segments", segments });
         return;
       }
 
-      if (!entry) return;
-      if (msg.type === "segment" && entry.playerId === s.drawerId && s.phase === "drawing") {
+      if (msg.type === "bye") {
+        if (msg.role === "tv") {
+          tvSeenRef.current.delete(senderId);
+          updateHost((d) => { d.tvCount = tvSeenRef.current.size; });
+        } else {
+          updateHost((d) => {
+            const p = d.players.find((pl) => pl.id === senderId);
+            if (p) p.connected = false;
+          });
+        }
+        return;
+      }
+
+      lastSeenRef.current.set(senderId, Date.now());
+      if (msg.type === "segment" && senderId === s.drawerId && s.phase === "drawing") {
         applySegmentBuffered(msg.segment as Segment);
-        relayToOthers({ type: "segment", segment: msg.segment }, conn.connectionId);
-      } else if (msg.type === "clear" && entry.playerId === s.drawerId) {
-        canvasApiRef.current?.clear(); pendingSegmentsRef.current = [];
-        relayToOthers({ type: "clear" }, conn.connectionId);
-      } else if (msg.type === "undo" && entry.playerId === s.drawerId) {
+        relayToOthers({ type: "segment", segment: msg.segment });
+      } else if (msg.type === "clear" && senderId === s.drawerId) {
+        canvasApiRef.current?.clear();
+        pendingSegmentsRef.current = [];
+        relayToOthers({ type: "clear" });
+      } else if (msg.type === "undo" && senderId === s.drawerId) {
         canvasApiRef.current?.undoStroke(msg.strokeId);
-        relayToOthers({ type: "undo", strokeId: msg.strokeId }, conn.connectionId);
-      } else if (msg.type === "guess" && entry.playerId && s.phase === "drawing" && entry.playerId !== s.drawerId) {
-        const player = s.players.find((p) => p.id === entry.playerId);
+        relayToOthers({ type: "undo", strokeId: msg.strokeId });
+      } else if (msg.type === "guess" && s.phase === "drawing" && senderId !== s.drawerId) {
+        const player = s.players.find((p) => p.id === senderId);
         const text = String(msg.text || "").slice(0, 80);
         if (!player || !text.trim()) return;
         const correct = s.movie ? isCorrectGuess(text, s.movie.title) : false;
         setGuesses((g) => [{ id: Math.random().toString(36).slice(2), playerId: player.id, name: player.name, text, correct }, ...g].slice(0, 30));
-        conn.send({ type: "guessAck", correct });
+        publish(`${base}/to-${senderId}`, { type: "guessAck", correct }, 1);
       }
     },
-    [relayToOthers, updateHost]
+    [publish, relayToOthers, updateHost]
   );
 
   async function createRoom() {
     if (!name.trim()) { setError("Add your name first — you're the host and referee."); return; }
     setConnecting(true); setError(null); setStatus("Creating your room…");
-    const { default: Peer } = await import("peerjs");
-    let attempts = 0;
-    const tryCreate = () => {
-      attempts++;
-      const code = makeRoomCode();
-      const peer = new Peer(peerIdForRoom(code), { debug: 0, config: PEER_CONFIG });
-      peerRef.current = peer;
-      peer.on("open", () => {
-        const initial: HostState = {
-          roomCode: code, hostName: name.trim(), players: [], phase: "lobby", round: 0,
-          drawerId: null, lastDrawerId: null, movie: null, usedTitles: [], hintRevealed: false,
-          endsAt: null, timeLimitSec: 60, difficulty: "all", lastResult: null, tvCount: 0,
-        };
-        hostStateRef.current = initial;
-        setHostState(initial);
-        setRole("host");
-        setConnecting(false);
-        setStatus(null);
+    const code = makeRoomCode();
+    try {
+      const client = await connectBroker(`pwg-host-${code}-${Math.random().toString(36).slice(2, 8)}`);
+      mqttRef.current = client;
+      roomCodeRef.current = code;
+      const initial: HostState = {
+        roomCode: code, hostName: name.trim(), players: [], phase: "lobby", round: 0,
+        drawerId: null, lastDrawerId: null, movie: null, usedTitles: [], hintRevealed: false,
+        endsAt: null, timeLimitSec: 60, difficulty: "all", lastResult: null, tvCount: 0,
+      };
+      hostStateRef.current = initial;
+      client.subscribe(`${topicBase(code)}/to-host`, { qos: 1 });
+      client.on("message", (_topic, payload) => {
+        try { handleHostMessage(JSON.parse(payload.toString())); } catch { /* ignore */ }
       });
-      peer.on("connection", (conn) => {
-        conn.on("data", (data) => handleHostMessage(conn, data));
-        conn.on("close", () => {
-          const entry = hostConnsRef.current.get(conn.connectionId);
-          hostConnsRef.current.delete(conn.connectionId);
-          if (entry?.role === "player" && entry.playerId) {
-            updateHost((d) => {
-              const p = d.players.find((pl) => pl.id === entry.playerId);
-              if (p) p.connected = false;
-            });
-          } else if (entry?.role === "tv") {
-            updateHost((d) => { d.tvCount = [...hostConnsRef.current.values()].filter((c) => c.role === "tv").length; });
-          }
-        });
-      });
-      peer.on("disconnected", () => { try { peer.reconnect(); } catch { /* noop */ } });
-      peer.on("error", (err: any) => {
-        if (err?.type === "unavailable-id" && attempts < 4) { peer.destroy(); tryCreate(); return; }
-        setConnecting(false);
-        setError("Couldn't create the room. Check your connection and try again.");
-      });
-    };
-    tryCreate();
+      client.on("reconnect", () => setStatus("Reconnecting…"));
+      client.on("connect", () => setStatus(null));
+      setHostState(initial);
+      setRole("host");
+      setConnecting(false);
+      setStatus(null);
+    } catch {
+      setConnecting(false);
+      setStatus(null);
+      setError("Couldn't reach the room service. Check your connection and try again.");
+    }
   }
 
   const joinRoom = useCallback(async (codeRaw: string, joinRole: "player" | "tv", playerName: string) => {
@@ -276,46 +342,64 @@ export default function BollywoodPictionary() {
     if (joinRole === "player" && !playerName.trim()) { setError("Add your name to join."); return; }
     setConnecting(true); setError(null);
     setStatus(joinRole === "tv" ? "Connecting TV screen…" : "Joining room…");
+    roomCodeRef.current = code;
 
     let playerId = sessionStorage.getItem("pwg-player-id") || "";
-    if (!playerId) {
-      playerId = Math.random().toString(36).slice(2) + Date.now().toString(36);
-      sessionStorage.setItem("pwg-player-id", playerId);
+    if (joinRole === "tv" || !playerId) {
+      playerId = (joinRole === "tv" ? "tv-" : "") + Math.random().toString(36).slice(2) + Date.now().toString(36);
+      if (joinRole === "player") sessionStorage.setItem("pwg-player-id", playerId);
     }
     myPlayerIdRef.current = playerId;
 
-    const { default: Peer } = await import("peerjs");
-    const peer = new Peer({ debug: 0, config: PEER_CONFIG });
-    peerRef.current = peer;
-    const timeout = setTimeout(() => {
-      if (!clientConnRef.current?.open) {
-        setConnecting(false);
-        setStatus(null);
-        setError("Couldn't reach that room. Check the code — and that the host still has the room open.");
-      }
-    }, 15000);
+    try {
+      const client = await connectBroker(`pwg-${playerId}-${Math.random().toString(36).slice(2, 6)}`);
+      mqttRef.current = client;
+      const base = topicBase(code);
+      client.subscribe([`${base}/all`, joinRole === "tv" ? `${base}/tv` : `${base}/to-${playerId}`], { qos: 1 });
 
-    peer.on("open", () => {
-      const conn = peer.connect(peerIdForRoom(code), { reliable: true });
-      clientConnRef.current = conn;
-      conn.on("open", () => {
-        clearTimeout(timeout);
-        conn.send({ type: "hello", role: joinRole, playerId, name: playerName.trim() });
-        setRole(joinRole);
-        setConnecting(false);
-        setStatus(null);
-      });
-      conn.on("data", (data: any) => {
+      let acknowledged = false;
+      const hello = () =>
+        client.publish(
+          `${base}/to-host`,
+          JSON.stringify({ type: "hello", role: joinRole, name: playerName.trim(), senderId: playerId }),
+          { qos: 1 }
+        );
+      hello();
+      const helloTimer = setInterval(() => { if (!acknowledged) hello(); }, 2500);
+      const heartbeat = setInterval(() => {
+        if (acknowledged) {
+          client.publish(`${base}/to-host`, JSON.stringify({ type: "ping", role: joinRole, senderId: playerId }), { qos: 0 });
+        }
+      }, 8000);
+      timersRef.current.push(helloTimer, heartbeat);
+
+      const timeout = setTimeout(() => {
+        if (!acknowledged) {
+          clearInterval(helloTimer);
+          setConnecting(false);
+          setStatus(null);
+          setError("Couldn't reach that room. Check the code — and that the host still has the room open.");
+        }
+      }, 20000);
+
+      client.on("message", (_topic, payload) => {
+        let data: any;
+        try { data = JSON.parse(payload.toString()); } catch { return; }
         if (!data || typeof data.type !== "string") return;
+        if (data.senderId && data.senderId === playerId) return;
         if (data.type === "state") {
-          setClientState((prev) => {
-            if (prev && prev.round !== data.state.round) setGuessFeedback(null);
-            return data.state as PublicState;
-          });
-          if (data.state.phase === "drawing" && canvasApiRef.current && data.state.round !== (clientStateRef.current?.round ?? -1)) {
-            // new round: board is cleared by host message too; nothing needed here
+          if (!acknowledged) {
+            acknowledged = true;
+            clearTimeout(timeout);
+            clearInterval(helloTimer);
+            setRole(joinRole);
+            setConnecting(false);
+            setStatus(null);
+            setError(null);
           }
+          if (clientStateRef.current && clientStateRef.current.round !== data.state.round) setGuessFeedback(null);
           clientStateRef.current = data.state;
+          setClientState(data.state as PublicState);
         } else if (data.type === "segment") {
           applySegmentBuffered(data.segment as Segment);
         } else if (data.type === "segments") {
@@ -329,18 +413,19 @@ export default function BollywoodPictionary() {
           setGuessFeedback(data.correct ? "🎉 That's correct! The host will award the points." : "Not quite — keep guessing!");
         }
       });
-      conn.on("close", () => setError("Disconnected from the room. The host may have closed it — rejoin with the same code to continue."));
-    });
-    peer.on("error", (err: any) => {
-      clearTimeout(timeout);
+      client.on("error", () => {
+        if (!acknowledged) {
+          clearTimeout(timeout);
+          setConnecting(false);
+          setStatus(null);
+          setError("Connection problem. Check your internet and try again.");
+        }
+      });
+    } catch {
       setConnecting(false);
       setStatus(null);
-      setError(
-        err?.type === "peer-unavailable"
-          ? "Room not found. Check the code — and that the host still has the room open."
-          : "Connection problem. Check your internet and try again."
-      );
-    });
+      setError("Couldn't reach the room service. Check your connection and try again.");
+    }
   }, []);
 
   // Prefill from URL; TV links auto-connect.
@@ -443,8 +528,8 @@ export default function BollywoodPictionary() {
 
   function sendGuess(e: React.FormEvent) {
     e.preventDefault();
-    if (!guessText.trim() || !clientConnRef.current?.open) return;
-    clientConnRef.current.send({ type: "guess", text: guessText.trim() });
+    if (!guessText.trim() || !mqttRef.current) return;
+    sendToHost({ type: "guess", text: guessText.trim() });
     setGuessText("");
     setGuessFeedback("Guess sent to the host…");
   }
@@ -670,7 +755,7 @@ export default function BollywoodPictionary() {
                 pendingSegmentsRef.current.forEach((seg) => api.applySegment(seg));
                 pendingSegmentsRef.current = [];
               }}
-              onSegment={(seg) => clientConnRef.current?.send({ type: "segment", segment: seg })}
+              onSegment={(seg) => sendToHost({ type: "segment", segment: seg })}
             />
 
             {iAmDrawer && display.phase === "drawing" && (
@@ -693,12 +778,12 @@ export default function BollywoodPictionary() {
                     const last = segs[segs.length - 1];
                     if (last) {
                       canvasApiRef.current?.undoStroke(last.strokeId);
-                      clientConnRef.current?.send({ type: "undo", strokeId: last.strokeId });
+                      sendToHost({ type: "undo", strokeId: last.strokeId });
                     }
                   }}>Undo</button>
                   <button className="pill danger" onClick={() => {
                     canvasApiRef.current?.clear();
-                    clientConnRef.current?.send({ type: "clear" });
+                    sendToHost({ type: "clear" });
                   }}>Clear</button>
                 </div>
               </div>
