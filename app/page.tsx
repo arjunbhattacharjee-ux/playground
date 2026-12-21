@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { copy, destinations, games, type Destination } from "@/lib/content";
 import { DestinationArt, Flags, GameIcon, GlobeMark } from "@/components/art";
 import { heroImage } from "@/lib/hero-image";
@@ -11,6 +11,14 @@ export default function Home() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [countryImages, setCountryImages] = useState<Record<string, string>>({});
+  const panelRef = useRef<HTMLDivElement>(null);
+  const selectCountry = (d: Destination) => {
+    setSelected(d);
+    setTimeout(
+      () => panelRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }),
+      80
+    );
+  };
   useEffect(() => {
     import("@/lib/country-images").then((m) => setCountryImages(m.countryImages)).catch(() => {});
   }, []);
@@ -150,7 +158,7 @@ export default function Home() {
               <button
                 key={d.id}
                 className={`destination-card ${selected.id === d.id ? "selected" : ""}`}
-                onClick={() => setSelected(d)}
+                onClick={() => selectCountry(d)}
                 aria-pressed={selected.id === d.id}
               >
                 <span className="destination-art">
@@ -173,7 +181,7 @@ export default function Home() {
             ))}
           </div>
         )}
-        <div className="country-panel" key={selected.id} aria-live="polite">
+        <div className="country-panel" key={selected.id} ref={panelRef} aria-live="polite">
           <div className="country-panel-head">
             <span className="country-panel-flags"><Flags id={selected.id} /></span>
             <div>
