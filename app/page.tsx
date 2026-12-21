@@ -15,8 +15,8 @@ export default function Home() {
     () => destinations.filter((d) => !q || `${d.name} ${d.gamesLabel}`.toLowerCase().includes(q)),
     [q]
   );
-  const visibleGames = useMemo(
-    () => games.filter((g) => !q || `${g.name} ${g.destination}`.toLowerCase().includes(q)),
+  const liveGames = useMemo(
+    () => games.filter((g) => g.href && (!q || `${g.name} ${g.destination}`.toLowerCase().includes(q))),
     [q]
   );
 
@@ -35,24 +35,29 @@ export default function Home() {
         </a>
 
         <nav className={`main-nav ${menuOpen ? "open" : ""}`} aria-label="Primary">
-          <a className="active" href="#top">Discover</a>
+          <a className="active" href="#live-games">Games</a>
           <a href="#destinations">Countries</a>
-          <a href="#games">Games</a>
-          <a href="#passport">My Passport</a>
         </nav>
 
         <div className="header-actions">
           <label className="search">
-            <span aria-hidden="true">⌕</span>
+            <svg className="search-icon" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+              <circle cx="10.5" cy="10.5" r="7" />
+              <path d="M16 16 L21.5 21.5" />
+            </svg>
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search countries & games"
-              aria-label="Search countries and games"
+              placeholder="Search games & countries"
+              aria-label="Search games and countries"
             />
           </label>
-          <button className="guest" onClick={() => comingSoon("Guest play")} aria-label="Guest account">
-            <span className="guest-avatar" aria-hidden="true">◯</span> Guest <span aria-hidden="true">▾</span>
+          <button
+            className="guest"
+            onClick={() => setNotice("Create Avatar is under construction — right now you can only play as a guest. No sign-up needed: pick a live game and just add your name in the room.")}
+            aria-label="Create Avatar (under construction — guest play only for now)"
+          >
+            <span className="guest-avatar" aria-hidden="true">◯</span> Create Avatar
           </button>
           <button className="menu-button" onClick={() => setMenuOpen(!menuOpen)} aria-expanded={menuOpen} aria-label="Toggle menu">
             ☰
@@ -92,37 +97,46 @@ export default function Home() {
           </h1>
           <p className="hero-sub">{copy.subline}</p>
           <div className="hero-ctas">
-            <a className="btn btn-light" href="#games">{copy.playFriend} <span aria-hidden="true">→</span></a>
-            <a className="btn btn-outline" href="#games">{copy.playBot} <span aria-hidden="true">→</span></a>
+            <a className="btn btn-light" href="#live-games">{copy.playFriend} <span aria-hidden="true">→</span></a>
+            <a className="btn btn-outline" href="#live-games">{copy.playBot} <span aria-hidden="true">→</span></a>
           </div>
           <p className="trust"><span aria-hidden="true">👥</span> {copy.trustLine1}</p>
           <p className="trust"><span aria-hidden="true">🛡</span> {copy.trustLine2}</p>
         </div>
 
-        <aside className="passport-card" id="passport" aria-label="Your passport preview">
-          <div className="passport-cover">
-            <GlobeMark size={72} />
-            <p className="passport-word">Passport</p>
-            <p className="passport-sub">to the World&rsquo;s Games</p>
-            <svg viewBox="0 0 220 34" className="skyline" aria-hidden="true">
-              <path d="M4 32V20h14v12M26 32V12l10-6 10 6v20M54 32V18h16v14M78 32V8h6v24M92 32l10-18 10 18M120 32V16h18v16M146 32V10l12 8v14M166 32V20h16v12M190 32V14h12v18" fill="none" stroke="currentColor" strokeWidth="2" />
-            </svg>
+      </section>
+
+      <section className="section" id="live-games">
+        <p className="eyebrow">Live now</p>
+        <div className="section-head">
+          <h2>Live games</h2>
+        </div>
+
+        {liveGames.length === 0 ? (
+          <p className="empty">No live games match &ldquo;{query}&rdquo; yet — more are being built one at a time.</p>
+        ) : (
+          <div className="game-grid">
+            {liveGames.map((g) => (
+              <article className="game-card" key={g.id}>
+                <div className="game-top">
+                  <GameIcon icon={g.icon} />
+                  <span className="badge live-badge">● Live</span>
+                </div>
+                <h3>{g.name}</h3>
+                <p className="game-from">{g.destination}</p>
+                <p>{g.blurb}</p>
+                <p className="game-players">{g.players}</p>
+                <a className="btn btn-gold" href={g.href}>Play now <span aria-hidden="true">→</span></a>
+              </article>
+            ))}
           </div>
-          <div className="passport-progress">
-            <p><strong>1 / 4</strong> Destinations</p>
-            <div className="progress-track" role="progressbar" aria-valuenow={1} aria-valuemin={0} aria-valuemax={4} aria-label="1 of 4 destinations collected">
-              <span style={{ width: "25%" }} />
-            </div>
-            <p className="next-stamp">Next stamp: <strong>{selected.stampName}</strong> — {selected.gamesLabel.replace(" & more", "")} &amp; more</p>
-            <a href="#destinations">View Passport <span aria-hidden="true">→</span></a>
-          </div>
-        </aside>
+        )}
       </section>
 
       <section className="section" id="destinations">
         <div className="section-head">
-          <h2>Discover by destination</h2>
-          <a href="#destinations">View all destinations <span aria-hidden="true">→</span></a>
+          <h2>Countries</h2>
+          <a href="#destinations">View all countries <span aria-hidden="true">→</span></a>
         </div>
 
         {visibleDestinations.length === 0 ? (
@@ -154,39 +168,6 @@ export default function Home() {
         </p>
       </section>
 
-      <section className="section" id="games">
-        <p className="eyebrow">Popular games</p>
-        <div className="section-head">
-          <h2>Games to play, cultures to explore.</h2>
-          <a href="#games">Browse all games <span aria-hidden="true">→</span></a>
-        </div>
-
-        {visibleGames.length === 0 ? (
-          <p className="empty">No games match &ldquo;{query}&rdquo; in Wave 1.</p>
-        ) : (
-          <div className="game-grid">
-            {visibleGames.map((g) => (
-              <article className="game-card" key={g.id}>
-                <div className="game-top">
-                  <GameIcon icon={g.icon} />
-                  {g.flagship && <span className="badge">Flagship</span>}
-                </div>
-                <h3>{g.name}</h3>
-                <p className="game-from">{g.destination}</p>
-                <p>{g.blurb}</p>
-                <p className="game-players">{g.players}</p>
-                {g.href ? (
-                  <a className="btn btn-gold" href={g.href}>Play now <span aria-hidden="true">→</span></a>
-                ) : (
-                  <button className="btn btn-gold" onClick={() => comingSoon(g.name)}>
-                    Play <span aria-hidden="true">→</span>
-                  </button>
-                )}
-              </article>
-            ))}
-          </div>
-        )}
-      </section>
 
       <section className="section how">
         <p className="eyebrow">How it works</p>
@@ -194,7 +175,7 @@ export default function Home() {
         <ol className="steps">
           <li><span>1</span><h3>Choose a country</h3><p>Start with West Africa, the Philippines, India or South Korea.</p></li>
           <li><span>2</span><h3>Learn the game</h3><p>A short tutorial and a cultural note reviewed by local advisors.</p></li>
-          <li><span>3</span><h3>Play your way</h3><p>Private rooms with friends, a bot when you&rsquo;re solo, or async turns across time zones.</p></li>
+          <li><span>3</span><h3>Play your way</h3><p>Invite friends with a link, wherever they are — or play against the computer when you&rsquo;re solo.</p></li>
           <li><span>4</span><h3>Earn the stamp</h3><p>Qualifying play earns a country stamp. Stamps are earned, never bought.</p></li>
         </ol>
       </section>
@@ -230,9 +211,8 @@ export default function Home() {
         </div>
         <p>Play the world. Collect the journey.</p>
         <nav aria-label="Footer">
+          <a href="#live-games">Games</a>
           <a href="#destinations">Countries</a>
-          <a href="#games">Games</a>
-          <a href="#passport">My Passport</a>
         </nav>
       </footer>
     </main>

@@ -81,6 +81,6 @@ export const copy = {
     "Traditional games from Nigeria & Ghana, the Philippines, India and South Korea — played with friends or a bot, and collected as stamps in your passport.",
   playFriend: "Play with a Friend",
   playBot: "Play vs Bot",
-  trustLine1: "Private rooms · Bots · Async turns",
-  trustLine2: "Rules reviewed by cultural advisors · Child-safe by design.",
+  trustLine1: "Play with friends anywhere — no sign-up needed",
+  trustLine2: "Family-friendly · No gambling, ever.",
 };
