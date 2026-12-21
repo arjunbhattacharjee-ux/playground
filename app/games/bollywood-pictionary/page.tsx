@@ -106,6 +106,8 @@ async function connectBroker(clientId: string): Promise<MqttClient> {
 export default function BollywoodPictionary() {
   const [role, setRole] = useState<Role | null>(null);
   const [tab, setTab] = useState<"create" | "join" | "tv">("create");
+  const [pairQrUrl, setPairQrUrl] = useState<string | null>(null);
+  const [pairParam, setPairParam] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [status, setStatus] = useState<string | null>(null);
@@ -350,6 +352,13 @@ export default function BollywoodPictionary() {
       });
       client.on("reconnect", () => setStatus("Reconnecting…"));
       client.on("connect", () => setStatus(null));
+      if (pairParam) {
+        client.publish(
+          `pwg/bp/v1/pair-${pairParam}`,
+          JSON.stringify({ type: "paired", roomCode: code }),
+          { qos: 1, retain: true }
+        );
+      }
       setHostState(initial);
       setRole("host");
       setConnecting(false);
@@ -457,6 +466,11 @@ export default function BollywoodPictionary() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const room = params.get("room");
+    const pair = params.get("pair");
+    if (pair) {
+      setPairParam(pair.toUpperCase());
+      setTab("create");
+    }
     const savedName = localStorage.getItem("pwg-name") || "";
     if (savedName) setName(savedName);
     if (room) {
@@ -477,6 +491,41 @@ export default function BollywoodPictionary() {
   useEffect(() => {
     if (name.trim()) localStorage.setItem("pwg-name", name.trim());
   }, [name]);
+
+  // TV pairing: show a QR the host scans with their phone. When the host
+  // creates the room, this TV receives the room code and connects itself.
+  useEffect(() => {
+    if (tab !== "tv" || role) return;
+    const code = makeRoomCode();
+    let client: Awaited<ReturnType<typeof connectBroker>> | null = null;
+    let cancelled = false;
+    QRCode.toDataURL(`${window.location.origin}${GAME_PATH}?pair=${code}`, {
+      width: 260, margin: 1, color: { dark: "#07182b", light: "#f5efe3" },
+    }).then((url) => { if (!cancelled) setPairQrUrl(url); }).catch(() => {});
+    connectBroker(`pwg-pair-${code}-${Math.random().toString(36).slice(2, 6)}`)
+      .then((c) => {
+        if (cancelled) { c.end(true); return; }
+        client = c;
+        c.subscribe(`pwg/bp/v1/pair-${code}`, { qos: 1 });
+        c.on("message", (_topic, payload) => {
+          try {
+            const data = JSON.parse(payload.toString());
+            if (data.type === "paired" && data.roomCode && !cancelled) {
+              cancelled = true;
+              c.end(true);
+              joinRoom(String(data.roomCode), "tv", "");
+            }
+          } catch { /* ignore */ }
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      setPairQrUrl(null);
+      client?.end(true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, role]);
 
   // ---- Host actions ----
   function startRound() {
@@ -635,6 +684,7 @@ export default function BollywoodPictionary() {
               <label>Your name (host &amp; referee)
                 <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya" maxLength={24} autoComplete="name" />
               </label>
+              {pairParam && <p className="game-status">📺 A TV is waiting to connect — create your room and it will join automatically.</p>}
               <p className="muted small">You&rsquo;ll see each movie, run the timer, and award points. Keep this tab open — the room lives on your device.</p>
               <button className="btn btn-gold game-cta" disabled={connecting}>{connecting ? "Creating…" : "Create room →"}</button>
             </form>
@@ -653,6 +703,17 @@ export default function BollywoodPictionary() {
           {tab === "tv" && (
             <form onSubmit={(e) => { e.preventDefault(); joinRoom(joinCode, "tv", ""); }}>
               <p className="muted">Open this on the TV browser. It shows the live drawing, timer and scores — never the movie name.</p>
+              <div className="pair-box">
+                {pairQrUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={pairQrUrl} alt="QR code for the host to scan and connect this TV" width={230} height={230} />
+                ) : (
+                  <p className="muted">Preparing QR code…</p>
+                )}
+                <p><strong>Host: scan this with your phone</strong></p>
+                <p className="muted small">Create your room on your phone and this TV connects automatically. Waiting for host…</p>
+              </div>
+              <p className="muted small pair-or">— or enter the room code —</p>
               <label>Room code
                 <input value={joinCode} onChange={(e) => setJoinCode(e.target.value.toUpperCase())} placeholder="ABC123" maxLength={8} className="code-input" />
               </label>
@@ -691,6 +752,20 @@ export default function BollywoodPictionary() {
                 <div className="share-actions">
                   <button className="btn btn-outline small-btn" onClick={() => copyText(joinLink, "join")}>{copied === "join" ? "Copied ✓" : "Copy player link"}</button>
                   <button className="btn btn-outline small-btn" onClick={() => copyText(tvLink, "tv")}>{copied === "tv" ? "Copied ✓" : "Copy TV link"}</button>
+                  <a
+                    className="btn btn-outline small-btn"
+                    href={`https://wa.me/?text=${encodeURIComponent(`🎬 Join my Bollywood Pictionary room! Code: ${display.roomCode} — tap to join: ${joinLink}`)}`}
+                    target="_blank" rel="noreferrer"
+                  >Send via WhatsApp</a>
+                  <a
+                    className="btn btn-outline small-btn"
+                    href={`mailto:?subject=${encodeURIComponent("Join my Bollywood Pictionary room 🎬")}&body=${encodeURIComponent(`Hi! Join my Bollywood Pictionary room.
+
+Room code: ${display.roomCode}
+Tap to join: ${joinLink}
+
+No sign-up — just add your name.`)}`}
+                  >Send via Email</a>
                 </div>
                 {qrUrl && role === "host" && (
                   <div className="qr-box">
