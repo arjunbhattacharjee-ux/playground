@@ -5,8 +5,11 @@ Play the world. Collect the journey.
 A browser-based collection of traditional games linked by a persistent passport
 of country stamps, based on PRD v1.2 (Dec 19, 2026).
 
-**Current state:** landing page only. Games are built one at a time from here,
-starting with the Wave 1 flagship.
+**Current state:** landing page plus the first playable game, Bollywood Pictionary
+(India) at `/games/bollywood-pictionary` — host-created rooms with a room code,
+no login, phone drawing, a TV display screen, 1/3-minute timers, and host-awarded
+points (+1 to the guesser and +1 to the drawer). Rooms are peer-to-peer in the
+browser (PeerJS broker for introductions); the host tab must stay open.
 
 ## Wave 1
 

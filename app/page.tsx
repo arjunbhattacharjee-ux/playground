@@ -175,9 +175,13 @@ export default function Home() {
                 <p className="game-from">{g.destination}</p>
                 <p>{g.blurb}</p>
                 <p className="game-players">{g.players}</p>
-                <button className="btn btn-gold" onClick={() => comingSoon(g.name)}>
-                  Play <span aria-hidden="true">→</span>
-                </button>
+                {g.href ? (
+                  <a className="btn btn-gold" href={g.href}>Play now <span aria-hidden="true">→</span></a>
+                ) : (
+                  <button className="btn btn-gold" onClick={() => comingSoon(g.name)}>
+                    Play <span aria-hidden="true">→</span>
+                  </button>
+                )}
               </article>
             ))}
           </div>

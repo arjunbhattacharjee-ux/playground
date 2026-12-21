@@ -59,6 +59,7 @@ export type Game = {
   players: string;
   icon: "oware" | "sungka" | "pachisi" | "yut" | "snakes" | "charades";
   flagship?: boolean;
+  href?: string;
 };
 
 export const games: Game[] = [
@@ -67,6 +68,7 @@ export const games: Game[] = [
   { id: "pachisi", name: "Pachisi", destination: "India", blurb: "The cross-and-circle race that inspired Ludo.", players: "2–4 players · Private rooms", icon: "pachisi" },
   { id: "yut-nori", name: "Yut Nori", destination: "South Korea", blurb: "Throw four sticks, take the shortcut, catch your rivals.", players: "2–4 players · Teams welcome", icon: "yut" },
   { id: "snakes-and-ladders", name: "Snakes & Ladders", destination: "India", blurb: "Climb fast, slide faster. A first stamp for young travellers.", players: "2–4 players · Async turns", icon: "snakes" },
+  { id: "bollywood-pictionary", name: "Bollywood Pictionary", destination: "India", blurb: "Draw the movie, shout the title. Host a room, put it on the TV, collect points.", players: "3+ players · Host + TV screen", icon: "charades", href: "/games/bollywood-pictionary" },
   { id: "dumb-charades", name: "Dumb Charades", destination: "India", blurb: "No words allowed. Act it, guess it, laugh about it.", players: "4+ players · Party rooms", icon: "charades" },
 ];
 
