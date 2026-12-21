@@ -633,7 +633,7 @@ export default function BollywoodPictionary() {
           {tab === "create" && (
             <form onSubmit={(e) => { e.preventDefault(); createRoom(); }}>
               <label>Your name (host &amp; referee)
-                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Arjun" maxLength={24} autoComplete="name" />
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Priya" maxLength={24} autoComplete="name" />
               </label>
               <p className="muted small">You&rsquo;ll see each movie, run the timer, and award points. Keep this tab open — the room lives on your device.</p>
               <button className="btn btn-gold game-cta" disabled={connecting}>{connecting ? "Creating…" : "Create room →"}</button>
