@@ -14,6 +14,15 @@ export type Destination = {
 
 export const destinations: Destination[] = [
   {
+    id: "india",
+    name: "India",
+    stampName: "India",
+    gamesLabel: "Pachisi & more",
+    intro: "Race your pawns home in Pachisi, climb (and slide) in Snakes & Ladders, and act it out in Dumb Charades.",
+    pin: { x: 68.5, y: 44, labelSide: "right" },
+    art: "india",
+  },
+  {
     id: "west-africa",
     name: "Nigeria & Ghana",
     stampName: "West Africa",
@@ -30,15 +39,6 @@ export const destinations: Destination[] = [
     intro: "Sungka brings the mancala family to the islands — shells, strategy, and a guessing game made for lively rooms.",
     pin: { x: 78.5, y: 52, labelSide: "right" },
     art: "philippines",
-  },
-  {
-    id: "india",
-    name: "India",
-    stampName: "India",
-    gamesLabel: "Pachisi & more",
-    intro: "Race your pawns home in Pachisi, climb (and slide) in Snakes & Ladders, and act it out in Dumb Charades.",
-    pin: { x: 68.5, y: 44, labelSide: "right" },
-    art: "india",
   },
   {
     id: "south-korea",
@@ -63,12 +63,12 @@ export type Game = {
 };
 
 export const games: Game[] = [
+  { id: "bollywood-pictionary", name: "Bollywood Pictionary", destination: "India", blurb: "Draw the movie, shout the title. Host a room, put it on the TV, collect points.", players: "3+ players · Host + TV screen", icon: "charades", href: "/games/bollywood-pictionary" },
   { id: "oware", name: "Oware", destination: "Nigeria & Ghana", blurb: "Sow seeds, plan captures, out-count your opponent.", players: "2 players · Bot or friend", icon: "oware", flagship: true },
   { id: "sungka", name: "Sungka", destination: "Philippines", blurb: "Shells in motion — keep your turn alive, fill your store.", players: "2 players · Bot or friend", icon: "sungka" },
   { id: "pachisi", name: "Pachisi", destination: "India", blurb: "The cross-and-circle race that inspired Ludo.", players: "2–4 players · Private rooms", icon: "pachisi" },
   { id: "yut-nori", name: "Yut Nori", destination: "South Korea", blurb: "Throw four sticks, take the shortcut, catch your rivals.", players: "2–4 players · Teams welcome", icon: "yut" },
   { id: "snakes-and-ladders", name: "Snakes & Ladders", destination: "India", blurb: "Climb fast, slide faster. A first stamp for young travellers.", players: "2–4 players · Async turns", icon: "snakes" },
-  { id: "bollywood-pictionary", name: "Bollywood Pictionary", destination: "India", blurb: "Draw the movie, shout the title. Host a room, put it on the TV, collect points.", players: "3+ players · Host + TV screen", icon: "charades", href: "/games/bollywood-pictionary" },
   { id: "dumb-charades", name: "Dumb Charades", destination: "India", blurb: "No words allowed. Act it, guess it, laugh about it.", players: "4+ players · Party rooms", icon: "charades" },
 ];
 
@@ -78,7 +78,7 @@ export const copy = {
   nav: ["Discover", "Countries", "Games", "My Passport"],
   headline: ["Play the world.", "Collect the journey."],
   subline:
-    "Traditional games from Nigeria & Ghana, the Philippines, India and South Korea — played with friends or a bot, and collected as stamps in your passport.",
+    "Traditional games from India, Nigeria & Ghana, the Philippines and South Korea — played with friends or a bot, and collected as stamps in your passport.",
   playFriend: "Play with a Friend",
   playBot: "Play vs Bot",
   trustLine1: "Play with friends anywhere — no sign-up needed",

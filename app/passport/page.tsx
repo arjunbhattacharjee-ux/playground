@@ -71,7 +71,7 @@ export default function PassportPage() {
         <p className="eyebrow">How it works</p>
         <h2>Collecting your stamps</h2>
         <ol className="steps">
-          <li><span>1</span><h3>Choose a country</h3><p>Start with West Africa, the Philippines, India or South Korea.</p></li>
+          <li><span>1</span><h3>Choose a country</h3><p>Start with India, West Africa, the Philippines or South Korea.</p></li>
           <li><span>2</span><h3>Learn the game</h3><p>A short, friendly introduction to how it&rsquo;s played back home.</p></li>
           <li><span>3</span><h3>Play your way</h3><p>Invite friends with a link, wherever they are — or play against the computer when you&rsquo;re solo.</p></li>
           <li><span>4</span><h3>Earn the stamp</h3><p>Playing earns the country stamp. Stamps are earned, never bought.</p></li>

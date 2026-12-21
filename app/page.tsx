@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { copy, destinations, games, type Destination } from "@/lib/content";
-import { DestinationArt, Flags, GameIcon, GlobeMark, WorldMap } from "@/components/art";
+import { DestinationArt, Flags, GameIcon, GlobeMark } from "@/components/art";
+import { heroImage } from "@/lib/hero-image";
 
 export default function Home() {
-  const [selected, setSelected] = useState<Destination>(destinations[2]); // India, as in the design
+  const [selected, setSelected] = useState<Destination>(destinations[0]); // India first
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -87,22 +88,9 @@ export default function Home() {
       )}
 
       <section className="hero" id="top">
-        <div className="hero-map" aria-hidden="true">
-          <WorldMap />
-          {destinations.map((d) => (
-            <button
-              key={d.id}
-              className={`map-pin ${selected.id === d.id ? "selected" : ""}`}
-              style={{ left: `${d.pin.x}%`, top: `${d.pin.y}%` }}
-              onClick={() => setSelected(d)}
-              aria-label={`Select ${d.stampName}`}
-            >
-              <span className="pin-icon">
-                <GameIcon icon={d.id === "west-africa" ? "oware" : d.id === "philippines" ? "sungka" : d.id === "south-korea" ? "yut" : "charades"} />
-              </span>
-            </button>
-          ))}
-        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="hero-bg" src={heroImage} alt="" aria-hidden="true" />
+        <div className="hero-shade" aria-hidden="true" />
 
         <div className="hero-copy">
           <h1>
