@@ -50,7 +50,13 @@ const GAME_PATH = "/games/bollywood-pictionary";
 // across home Wi-Fi and mobile networks without accounts or a game server;
 // the host device stays authoritative for state, timer and scoring. Anyone
 // with the room code can join, so codes should only be shared with players.
-const BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
+// 443 first: standard HTTPS port passes restrictive networks/firewalls.
+const BROKER_URLS = [
+  "wss://mqtt.eclipseprojects.io:443/mqtt",
+  "wss://broker.emqx.io:8084/mqtt",
+  "wss://broker.hivemq.com:8884/mqtt",
+  "wss://test.mosquitto.org:8081",
+];
 const topicBase = (code: string) => `pwg/bp/v1/${code.toUpperCase()}`;
 
 function toPublic(state: HostState, includeMovie: boolean): PublicState {
@@ -64,28 +70,36 @@ function toPublic(state: HostState, includeMovie: boolean): PublicState {
 
 async function connectBroker(clientId: string): Promise<MqttClient> {
   const mqtt = (await import("mqtt")).default;
-  return new Promise((resolve, reject) => {
-    const client = mqtt.connect(BROKER_URL, {
-      clientId,
-      clean: true,
-      connectTimeout: 10000,
-      reconnectPeriod: 2000,
-      keepalive: 30,
-    });
-    const timer = setTimeout(() => {
-      client.end(true);
-      reject(new Error("broker-timeout"));
-    }, 12000);
-    client.once("connect", () => {
-      clearTimeout(timer);
-      resolve(client);
-    });
-    client.once("error", (err) => {
-      clearTimeout(timer);
-      client.end(true);
-      reject(err);
-    });
-  });
+  let lastError: unknown = null;
+  for (const url of BROKER_URLS) {
+    try {
+      return await new Promise<MqttClient>((resolve, reject) => {
+        const client = mqtt.connect(url, {
+          clientId,
+          clean: true,
+          connectTimeout: 6000,
+          reconnectPeriod: 2000,
+          keepalive: 30,
+        });
+        const timer = setTimeout(() => {
+          client.end(true);
+          reject(new Error("broker-timeout"));
+        }, 7000);
+        client.once("connect", () => {
+          clearTimeout(timer);
+          resolve(client);
+        });
+        client.once("error", (err) => {
+          clearTimeout(timer);
+          client.end(true);
+          reject(err);
+        });
+      });
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error("broker-unreachable");
 }
 
 export default function BollywoodPictionary() {
