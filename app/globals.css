@@ -52,7 +52,7 @@ main { max-width: 1440px; margin: 0 auto; padding: 0 clamp(18px, 4vw, 56px) 40px
 .search:focus-within { border-color: var(--line); background: rgba(255,255,255,.04); }
 .search-icon { flex: none; }
 .search input {
-  background: none; border: 0; color: var(--cream); font: inherit; font-size: 15px; width: 180px;
+  background: none; border: 0; color: var(--cream); font: inherit; font-size: 15px; width: 210px;
   padding: 0; outline: none;
 }
 .search input::placeholder { color: var(--muted); }
