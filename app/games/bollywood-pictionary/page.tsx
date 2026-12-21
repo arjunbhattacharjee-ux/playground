@@ -46,6 +46,17 @@ type Guess = { id: string; playerId: string; name: string; text: string; correct
 
 const COLORS = ["#1b2a4a", "#c63b3b", "#e07b2a", "#d9a441", "#2e8b57", "#2470a0", "#7a4a9e", "#e5639e"];
 const GAME_PATH = "/games/bollywood-pictionary";
+// STUN + TURN relays so phones/TVs can connect across home Wi-Fi and mobile
+// networks where a direct peer connection is blocked by NAT.
+const PEER_CONFIG = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+    { urls: "turn:openrelay.metered.ca:80", username: "openrelayproject", credential: "openrelayproject" },
+    { urls: "turn:openrelay.metered.ca:443", username: "openrelayproject", credential: "openrelayproject" },
+    { urls: "turn:openrelay.metered.ca:443?transport=tcp", username: "openrelayproject", credential: "openrelayproject" },
+  ],
+};
 
 function toPublic(state: HostState, includeMovie: boolean): PublicState {
   const { movie, usedTitles: _u, lastDrawerId: _l, ...rest } = state;
@@ -220,7 +231,7 @@ export default function BollywoodPictionary() {
     const tryCreate = () => {
       attempts++;
       const code = makeRoomCode();
-      const peer = new Peer(peerIdForRoom(code), { debug: 0 });
+      const peer = new Peer(peerIdForRoom(code), { debug: 0, config: PEER_CONFIG });
       peerRef.current = peer;
       peer.on("open", () => {
         const initial: HostState = {
@@ -274,11 +285,12 @@ export default function BollywoodPictionary() {
     myPlayerIdRef.current = playerId;
 
     const { default: Peer } = await import("peerjs");
-    const peer = new Peer({ debug: 0 });
+    const peer = new Peer({ debug: 0, config: PEER_CONFIG });
     peerRef.current = peer;
     const timeout = setTimeout(() => {
       if (!clientConnRef.current?.open) {
         setConnecting(false);
+        setStatus(null);
         setError("Couldn't reach that room. Check the code — and that the host still has the room open.");
       }
     }, 15000);
@@ -322,6 +334,7 @@ export default function BollywoodPictionary() {
     peer.on("error", (err: any) => {
       clearTimeout(timeout);
       setConnecting(false);
+      setStatus(null);
       setError(
         err?.type === "peer-unavailable"
           ? "Room not found. Check the code — and that the host still has the room open."
