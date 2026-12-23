@@ -19,6 +19,7 @@ small{color:var(--mute)} input[type=range]{width:100%}
 <p>Film <strong>side-on</strong>, camera still at hip height, whole body in frame from back-foot landing to follow-through. One delivery per clip, 3–8 seconds. Good light, 60 fps or more if possible.</p>
 <div class="row">
 <label>Bowling arm <select id="arm"><option value="R">Right</option><option value="L">Left</option></select></label>
+<label>Camera view <select id="view"><option value="side">Side-on</option><option value="front">Front-on</option></select></label>
 <button id="cam">Start camera</button><button id="rec" disabled>Record delivery</button>
 <label class="file">Choose video <input id="file" type="file" accept="video/*"></label>
 </div>
@@ -44,7 +45,7 @@ async function load(){
   say('Loading pose model (first time needs internet)…');
   const m=await import(V+'/vision_bundle.mjs');
   const files=await m.FilesetResolver.forVisionTasks(V+'/wasm');
-  model=await m.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'},runningMode:'VIDEO',numPoses:1});
+  model=await m.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'},runningMode:'VIDEO',numPoses:4});
 }
 $('cam').onclick=async()=>{
   try{
@@ -69,7 +70,10 @@ $('rec').onclick=async()=>{
 $('file').onchange=e=>{if(e.target.files[0]) analyse(e.target.files[0]); e.target.value='';};
 
 const once=(el,n)=>new Promise((res,rej)=>{el.addEventListener(n,res,{once:true});el.addEventListener('error',rej,{once:true});});
-async function seek(t){const p=once(v,'seeked');v.currentTime=t;await p;}
+function seek(t){return new Promise(res=>{let id;const done=()=>{clearTimeout(id);v.removeEventListener('seeked',done);res();};
+  v.addEventListener('seeked',done);id=setTimeout(done,1500);v.currentTime=t;});}
+const small=document.createElement('canvas'), sg=small.getContext('2d');
+const tall=p=>Math.max(...p.map(q=>q.y))-Math.min(...p.map(q=>q.y));
 let clock=0;
 async function analyse(blob,secs){
   if(busy) return; busy=true;
@@ -81,10 +85,13 @@ async function analyse(blob,secs){
     frames=[];
     for(let t=0.01;t<dur;t+=1/30){
       await seek(t);
-      const bmp=await createImageBitmap(v);
-      const r=model.detectForVideo(bmp,clock+=33);
-      const p=r.landmarks[0]?.map(q=>({x:q.x*v.videoWidth,y:q.y*v.videoHeight,s:q.visibility}));
-      frames.push({t,bmp,p,w:r.worldLandmarks[0]});
+      const z=Math.min(1,720/Math.max(v.videoWidth,v.videoHeight));
+      small.width=Math.round(v.videoWidth*z); small.height=Math.round(v.videoHeight*z);
+      sg.drawImage(v,0,0,small.width,small.height);
+      const r=model.detectForVideo(small,clock+=33);
+      let n=-1; r.landmarks.forEach((l,i)=>{if(n<0||tall(l)>tall(r.landmarks[n]))n=i;});
+      const p=r.landmarks[n]?.map(q=>({x:q.x*small.width,y:q.y*small.height,s:q.visibility}));
+      frames.push({t,p,w:r.worldLandmarks[n]});
       say(`Analysing ${Math.round(t/dur*100)}%`);
     }
     guess(); $('review').hidden=false; v.hidden=true;
@@ -118,7 +125,7 @@ const lean=p=>{const s=mid(p,11,12),h=mid(p,23,24);return Math.atan2(Math.abs(s.
 function report(){
   const k=ids(), B=frames[ev.bfc], F=frames[ev.ffc], R=frames[ev.rel];
   if(!B.p||!F.p||!R.p){$('out').innerHTML='<p>No body found on a key frame. Pick another frame.</p>';return;}
-  const out=[], add=(name,val,ok,good,fix)=>out.push(`<div class="m ${ok?'':'bad'}"><b><span>${name}</span><span>${val}</span></b>${ok?good:fix}</div>`);
+  const out=[], add=(name,val,ok,good,fix)=>($('view').value==='front'&&/knee|Trunk|stride/.test(name))||out.push(`<div class="m ${ok?'':'bad'}"><b><span>${name}</span><span>${val}</span></b>${ok?good:fix}</div>`);
   const knee=f=>angle(f.p[k.fh],f.p[k.fk],f.p[k.fa]);
   const k1=knee(F),k2=knee(R);
   add('Front knee at release',`${k2.toFixed(0)}°`,k2>=150,'Firm front leg, which helps turn run-up speed into ball speed.','Soft front leg leaks pace. Build strength with split squats and drop landings, and practise 3-step bowling while “bowling over a braced leg”.');
@@ -126,11 +133,14 @@ function report(){
   const l1=lean(B.p),l2=lean(R.p);
   add('Trunk tilt at release (side view)',`${l2.toFixed(0)}°`,l2>=20&&l2<=55,'Good drive of the chest over the front leg.',l2<20?'Upright at release. Drive the chest and non-bowling arm down towards the target.':'Folding a long way forward. Check balance, and keep your eyes level and on the target.');
   add('Trunk tilt at back foot landing',`${l1.toFixed(0)}°`,l1<=20,'Balanced, stacked position.','You are well off vertical at landing. Practise a tall jump into the crease.');
+  if($('view').value==='front'){const t=lean(R.p);
+    out.push(`<div class="m ${t<=45?'':'bad'}"><b><span>Sideways trunk bend at release</span><span>${t.toFixed(0)}°</span></b>${t<=45?'Trunk bend looks moderate.':'Large sideways bend, which can load the lower back. Ask a coach to check it.'}</div>`);
+    out.push('<p><small>Knee bracing, forward trunk drive and stride length need a side-on clip.</small></p>');}
   const H=Math.max(...frames.filter(f=>f.p).map(f=>(f.p[27].y+f.p[28].y)/2-f.p[0].y));
   const stride=Math.abs(F.p[k.fa].x-F.p[k.ba].x)/H;
   add('Delivery stride ÷ nose-to-ankle height',stride.toFixed(2),stride>=.7&&stride<=1.05,'Stride length suits your height.',stride<.7?'Short stride. Try marking a target spot a little further forward.':'Very long stride can stall momentum and jar the front leg. Shorten it slightly.');
   const s=R.p[k.sh],w=R.p[k.wr], arm=Math.atan2(Math.abs(w.x-s.x),s.y-w.y)*180/Math.PI;
-  add('Arm from vertical at release (side view)',`${arm.toFixed(0)}°`,arm<=30,'High, late arm position.','Ball leaves well ahead of or behind the shoulder. Check the release frame, then drill standing-start bowling with a full, tall arm circle.');
+  add('Arm from vertical at release',`${arm.toFixed(0)}°`,arm<=30,'High, late arm position.','Ball leaves well ahead of or behind the shoulder. Check the release frame, then drill standing-start bowling with a full, tall arm circle.');
   const head=Math.abs(R.p[0].x-mid(R.p,27,28).x)/H, drop=Math.abs(R.p[0].y-F.p[0].y)/H;
   add('Head movement, landing to release',`${(drop*100).toFixed(0)}% of height`,drop<.15,'Head stays fairly steady.','Head drops sharply. Fix your eyes on the target until after release.');
   // Elbow: from upper arm level to release
@@ -141,8 +151,11 @@ function report(){
   out.push(`<p><small>Back foot to release: ${(R.t-B.t).toFixed(2)} s of clip time. Target ranges are general coaching guides, not personal standards. Hip–shoulder separation and mixed actions need a front or overhead view and are not measured. Head offset from feet: ${(head*100).toFixed(0)}%.</small></p>`);
   $('out').innerHTML=out.join('');
 }
-function show(i){
-  const f=frames[i]; $('scrub').value=i; c.width=f.bmp.width; c.height=f.bmp.height; g.drawImage(f.bmp,0,0);
+let want=0, drawing=false;
+async function show(i){
+  want=i; $('scrub').value=i; if(drawing)return; drawing=true;
+  let j; do{j=want; await seek(frames[j].t);}while(j!==want);
+  drawing=false; const f=frames[j]; c.width=small.width; c.height=small.height; g.drawImage(v,0,0,c.width,c.height);
   if(!f.p)return;
   g.strokeStyle='#ffe14d'; g.lineWidth=Math.max(3,c.width/250);
   for(const [a,b] of [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]]){
@@ -150,5 +163,6 @@ function show(i){
 }
 $('scrub').oninput=e=>show(+e.target.value);
 document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{ev[b.dataset.k]=+$('scrub').value;report();});
+$('view').onchange=()=>{if(frames.length)report();};
 $('arm').onchange=()=>{if(frames.length){guess();show(ev.rel);report();}};
 </script></body></html>
