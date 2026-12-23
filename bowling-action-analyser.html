@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bowling action analyser</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef3ee;--card:#fff;--ink:#132a20;--mute:#53695e;--ball:#a3172e;--ok:#1d7a46;--warn:#a35c00}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1e18;--card:#182b23;--ink:#e8f1ea;--mute:#9db3a7;--ball:#e2566b;--ok:#5fd08f;--warn:#f0ae4e}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:860px;margin:auto;padding:20px}
+h1{font:700 2rem/1.1 Georgia,serif;border-bottom:4px double var(--ball);padding-bottom:10px}
+button,select,.file{font:inherit;padding:9px 14px;border:1px solid var(--ball);border-radius:6px;background:var(--card);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.4}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0;align-items:center}
+video,canvas{width:100%;border-radius:8px;background:#000}
+.m{background:var(--card);padding:12px 16px;margin:8px 0;border-left:5px solid var(--ok);border-radius:4px}
+.m.bad{border-color:var(--warn)} .m b{display:flex;justify-content:space-between;gap:8px}
+small{color:var(--mute)} input[type=range]{width:100%}
+</style></head><body><main>
+<h1>Bowling action analyser</h1>
+<p>Film <strong>side-on</strong>, camera still at hip height, whole body in frame from back-foot landing to follow-through. One delivery per clip, 3–8 seconds. Good light, 60 fps or more if possible.</p>
+<div class="row">
+<label>Bowling arm <select id="arm"><option value="R">Right</option><option value="L">Left</option></select></label>
+<button id="cam">Start camera</button><button id="rec" disabled>Record delivery</button>
+<label class="file">Choose video <input id="file" type="file" accept="video/*"></label>
+</div>
+<p id="status" role="status">Start the camera or choose a video.</p>
+<video id="v" muted playsinline></video>
+<div id="review" hidden>
+<canvas id="c"></canvas>
+<input id="scrub" type="range" min="0" value="0" aria-label="Frame">
+<div class="row"><button data-k="bfc">Back foot lands</button><button data-k="ffc">Front foot lands</button><button data-k="rel">Release</button></div>
+<small>The app guesses these three moments. If one is wrong, move the slider to the right frame and press its button.</small>
+<div id="out"></div>
+</div>
+<p><small>A single camera estimates joints, so expect errors of 10° or more, especially on the arm. This cannot judge whether an action is legal; that needs a lab test. Stop and see a physio if bowling hurts your back, shoulder or knee.</small></p>
+</main>
+<script type="module">
+const $=id=>document.getElementById(id), v=$('v'), c=$('c'), g=c.getContext('2d');
+const V='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+let model, frames=[], ev={}, rec, busy=false;
+const say=t=>$('status').textContent=t;
+
+async function load(){
+  if(model) return;
+  say('Loading pose model (first time needs internet)…');
+  const m=await import(V+'/vision_bundle.mjs');
+  const files=await m.FilesetResolver.forVisionTasks(V+'/wasm');
+  model=await m.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task'},runningMode:'VIDEO',numPoses:1});
+}
+$('cam').onclick=async()=>{
+  try{
+    v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',frameRate:{ideal:60},width:{ideal:1280}}});
+    v.hidden=false; await v.play(); $('rec').disabled=false; say('Frame the whole run-through, then record.');
+  }catch(e){say('Camera unavailable. Allow camera access and open this page over https or localhost, or choose a video.');}
+};
+$('rec').onclick=async()=>{
+  if(rec?.state==='recording'){rec.stop();return;}
+  const parts=[]; const start=performance.now();
+  rec=new MediaRecorder(v.srcObject);
+  rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{
+    const secs=(performance.now()-start)/1000;
+    v.srcObject.getTracks().forEach(t=>t.stop()); v.srcObject=null;
+    $('rec').textContent='Record delivery'; $('rec').disabled=true;
+    analyse(new Blob(parts,{type:rec.mimeType}),secs);
+  };
+  rec.start(); $('rec').textContent='Stop and analyse';
+  say('Recording. Bowl one ball, then press stop.');
+};
+$('file').onchange=e=>{if(e.target.files[0]) analyse(e.target.files[0]); e.target.value='';};
+
+const once=(el,n)=>new Promise((res,rej)=>{el.addEventListener(n,res,{once:true});el.addEventListener('error',rej,{once:true});});
+async function seek(t){const p=once(v,'seeked');v.currentTime=t;await p;}
+let clock=0;
+async function analyse(blob,secs){
+  if(busy) return; busy=true;
+  try{
+    $('review').hidden=true; await load();
+    v.srcObject=null; v.src=URL.createObjectURL(blob); v.hidden=false;
+    await once(v,'loadeddata');
+    const dur=Math.min(isFinite(v.duration)?v.duration:secs,12);
+    frames=[];
+    for(let t=0.01;t<dur;t+=1/30){
+      await seek(t);
+      const bmp=await createImageBitmap(v);
+      const r=model.detectForVideo(bmp,clock+=33);
+      const p=r.landmarks[0]?.map(q=>({x:q.x*v.videoWidth,y:q.y*v.videoHeight,s:q.visibility}));
+      frames.push({t,bmp,p,w:r.worldLandmarks[0]});
+      say(`Analysing ${Math.round(t/dur*100)}%`);
+    }
+    guess(); $('review').hidden=false; v.hidden=true;
+    $('scrub').max=frames.length-1; show(ev.rel); report();
+    say('Done. Check the three key frames below.');
+  }catch(e){say('Could not analyse that clip. Check your internet connection or try an MP4.');}
+  busy=false;
+}
+
+const ids=()=>{const r=$('arm').value==='R';return{
+  sh:r?12:11,el:r?14:13,wr:r?16:15,
+  fh:r?23:24,fk:r?25:26,fa:r?27:28,ba:r?28:27}};
+function guess(){
+  const k=ids(); let best=-1, rel=Math.floor(frames.length/2);
+  frames.forEach((f,i)=>{const a=frames[i-1]?.p,b=f.p;if(!a||!b||b[k.wr].y>b[k.sh].y)return;
+    const s=Math.hypot(b[k.wr].x-a[k.wr].x,b[k.wr].y-a[k.wr].y);if(s>best){best=s;rel=i;}});
+  const land=(j,from,to)=>{
+    const r=[];for(let i=Math.max(0,from);i<=to;i++)if(frames[i]?.p)r.push(i);
+    if(!r.length)return Math.max(0,to);
+    const ys=r.map(i=>frames[i].p[j].y), floor=Math.max(...ys), tol=(floor-Math.min(...ys))*.12;
+    return r.find(i=>frames[i].p[j].y>=floor-tol);
+  };
+  const ffc=land(k.fa,rel-9,rel), bfc=land(k.ba,ffc-12,ffc-2);
+  ev={bfc,ffc,rel};
+}
+const angle=(a,b,c)=>{const u=[a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0)],w=[c.x-b.x,c.y-b.y,(c.z||0)-(b.z||0)];
+  return Math.acos(Math.max(-1,Math.min(1,(u[0]*w[0]+u[1]*w[1]+u[2]*w[2])/(Math.hypot(...u)*Math.hypot(...w)))))*180/Math.PI;};
+const mid=(p,a,b)=>({x:(p[a].x+p[b].x)/2,y:(p[a].y+p[b].y)/2});
+const lean=p=>{const s=mid(p,11,12),h=mid(p,23,24);return Math.atan2(Math.abs(s.x-h.x),h.y-s.y)*180/Math.PI;};
+
+function report(){
+  const k=ids(), B=frames[ev.bfc], F=frames[ev.ffc], R=frames[ev.rel];
+  if(!B.p||!F.p||!R.p){$('out').innerHTML='<p>No body found on a key frame. Pick another frame.</p>';return;}
+  const out=[], add=(name,val,ok,good,fix)=>out.push(`<div class="m ${ok?'':'bad'}"><b><span>${name}</span><span>${val}</span></b>${ok?good:fix}</div>`);
+  const knee=f=>angle(f.p[k.fh],f.p[k.fk],f.p[k.fa]);
+  const k1=knee(F),k2=knee(R);
+  add('Front knee at release',`${k2.toFixed(0)}°`,k2>=150,'Firm front leg, which helps turn run-up speed into ball speed.','Soft front leg leaks pace. Build strength with split squats and drop landings, and practise 3-step bowling while “bowling over a braced leg”.');
+  add('Knee change, landing to release',`${(k2-k1).toFixed(0)}°`,k2-k1>-10,'The knee holds or extends after landing.','The knee collapses under load. Work on single-leg eccentric strength before adding pace.');
+  const l1=lean(B.p),l2=lean(R.p);
+  add('Trunk tilt at release (side view)',`${l2.toFixed(0)}°`,l2>=20&&l2<=55,'Good drive of the chest over the front leg.',l2<20?'Upright at release. Drive the chest and non-bowling arm down towards the target.':'Folding a long way forward. Check balance, and keep your eyes level and on the target.');
+  add('Trunk tilt at back foot landing',`${l1.toFixed(0)}°`,l1<=20,'Balanced, stacked position.','You are well off vertical at landing. Practise a tall jump into the crease.');
+  const H=Math.max(...frames.filter(f=>f.p).map(f=>(f.p[27].y+f.p[28].y)/2-f.p[0].y));
+  const stride=Math.abs(F.p[k.fa].x-F.p[k.ba].x)/H;
+  add('Delivery stride ÷ nose-to-ankle height',stride.toFixed(2),stride>=.7&&stride<=1.05,'Stride length suits your height.',stride<.7?'Short stride. Try marking a target spot a little further forward.':'Very long stride can stall momentum and jar the front leg. Shorten it slightly.');
+  const s=R.p[k.sh],w=R.p[k.wr], arm=Math.atan2(Math.abs(w.x-s.x),s.y-w.y)*180/Math.PI;
+  add('Arm from vertical at release (side view)',`${arm.toFixed(0)}°`,arm<=30,'High, late arm position.','Ball leaves well ahead of or behind the shoulder. Check the release frame, then drill standing-start bowling with a full, tall arm circle.');
+  const head=Math.abs(R.p[0].x-mid(R.p,27,28).x)/H, drop=Math.abs(R.p[0].y-F.p[0].y)/H;
+  add('Head movement, landing to release',`${(drop*100).toFixed(0)}% of height`,drop<.15,'Head stays fairly steady.','Head drops sharply. Fix your eyes on the target until after release.');
+  // Elbow: from upper arm level to release
+  let h=ev.rel; while(h>0&&frames[h].p&&frames[h].p[k.el].y<frames[h].p[k.sh].y)h--;
+  const flex=f=>180-angle(f.w[k.sh],f.w[k.el],f.w[k.wr]);
+  if(frames[h].w&&R.w){const ext=flex(frames[h])-flex(R);
+    add('Elbow straightening (rough screen)',`${Math.max(0,ext).toFixed(0)}°`,ext<=15,'No large change seen. This is not proof of a legal action.','Above the 15° limit in this estimate, which may well be camera error. Re-film at high frame rate, and ask a qualified coach if it repeats.');}
+  out.push(`<p><small>Back foot to release: ${(R.t-B.t).toFixed(2)} s of clip time. Target ranges are general coaching guides, not personal standards. Hip–shoulder separation and mixed actions need a front or overhead view and are not measured. Head offset from feet: ${(head*100).toFixed(0)}%.</small></p>`);
+  $('out').innerHTML=out.join('');
+}
+function show(i){
+  const f=frames[i]; $('scrub').value=i; c.width=f.bmp.width; c.height=f.bmp.height; g.drawImage(f.bmp,0,0);
+  if(!f.p)return;
+  g.strokeStyle='#ffe14d'; g.lineWidth=Math.max(3,c.width/250);
+  for(const [a,b] of [[11,12],[11,13],[13,15],[12,14],[14,16],[11,23],[12,24],[23,24],[23,25],[25,27],[24,26],[26,28]]){
+    g.beginPath(); g.moveTo(f.p[a].x,f.p[a].y); g.lineTo(f.p[b].x,f.p[b].y); g.stroke();}
+}
+$('scrub').oninput=e=>show(+e.target.value);
+document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{ev[b.dataset.k]=+$('scrub').value;report();});
+$('arm').onchange=()=>{if(frames.length){guess();show(ev.rel);report();}};
+</script></body></html>
