@@ -14,12 +14,15 @@ video,canvas{width:100%;border-radius:8px;background:#000}
 .m{background:var(--card);padding:12px 16px;margin:8px 0;border-left:5px solid var(--ok);border-radius:4px}
 .m.bad{border-color:var(--warn)} .m b{display:flex;justify-content:space-between;gap:8px}
 small{color:var(--mute)} input[type=range]{width:100%}
+.bar{position:relative;height:10px;border-radius:5px;background:#8884;margin:8px 0 2px}.bar i,.bar u{position:absolute;top:0;bottom:0;background:var(--ok);border-radius:5px}.bar u{top:-4px;bottom:-4px;width:4px;margin-left:-2px;background:var(--ink)}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:4px;border-bottom:1px solid #8884}
 </style></head><body><main>
 <h1>Bowling action analyser</h1>
 <p>Film <strong>side-on</strong>, camera still at hip height, whole body in frame from back-foot landing to follow-through. One delivery per clip, 3–8 seconds. Good light, 60 fps or more if possible.</p>
 <div class="row">
 <label>Bowling arm <select id="arm"><option value="R">Right</option><option value="L">Left</option></select></label>
 <label>Camera view <select id="view"><option value="side">Side-on</option><option value="front">Front-on</option></select></label>
+<label>Bowling type <select id="type"><option value="pace">Pace</option><option value="spin">Spin</option></select></label>
 <button id="cam">Start camera</button><button id="rec" disabled>Record delivery</button>
 <label class="file">Choose video <input id="file" type="file" accept="video/*"></label>
 </div>
@@ -122,10 +125,25 @@ const angle=(a,b,c)=>{const u=[a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0)],w=[c.x-b.x,c.y
 const mid=(p,a,b)=>({x:(p[a].x+p[b].x)/2,y:(p[a].y+p[b].y)/2});
 const lean=p=>{const s=mid(p,11,12),h=mid(p,23,24);return Math.atan2(Math.abs(s.x-h.x),h.y-s.y)*180/Math.PI;};
 
+const INFO={
+'Front knee at release':['How straight is the front leg?','180° is fully straight.',90,180,150,180,'°'],
+'Knee change, landing to release':['Does the front leg give way?','Minus means it bent more after landing.',-40,30,-10,30,'°'],
+'Trunk tilt at release (side view)':['Body lean as the ball leaves','0° is standing upright.',0,90,20,55,'°'],
+'Trunk tilt at back foot landing':['Balance when the back foot lands','0° is standing upright.',0,60,0,20,'°'],
+'Delivery stride ÷ nose-to-ankle height':['Length of the last step','1.0 means as long as nose-to-ankle height.',0.3,1.4,0.7,1.05,''],
+'Arm from vertical at release':['How high is the bowling arm?','0° is straight up, 90° is level with the shoulder.',0,90,0,30,'°'],
+'Head movement, landing to release':['How much does the head drop?','As a share of body height.',0,40,0,15,'%'],
+'Elbow straightening (rough screen)':['Does the elbow straighten? (rough)','The legal limit is 15°, but only a lab can test it.',0,40,0,15,'°'],
+'Side bend':['Sideways bend at release','0° is upright.',0,90,0,45,'°']};
 function report(){
   const k=ids(), B=frames[ev.bfc], F=frames[ev.ffc], R=frames[ev.rel];
   if(!B.p||!F.p||!R.p){$('out').innerHTML='<p>No body found on a key frame. Pick another frame.</p>';return;}
-  const out=[], add=(name,val,ok,good,fix)=>($('view').value==='front'&&/knee|Trunk|stride/.test(name))||out.push(`<div class="m ${ok?'':'bad'}"><b><span>${name}</span><span>${val}</span></b>${ok?good:fix}</div>`);
+  const out=[], add=(key,val,ok,good,fix)=>{
+    if($('view').value==='front'&&/knee|Trunk|stride/.test(key))return;
+    const [name,what,min,max,lo,hi,u]=INFO[key], n=parseFloat(val), at=x=>Math.max(0,Math.min(100,(x-min)/(max-min)*100));
+    out.push(`<div class="m ${ok?'':'bad'}"><b><span>${name}</span><span>${ok?'✅ Good':'⚠️ Work on this'}</span></b><small>${what}</small>
+    <div class="bar"><i style="left:${at(lo)}%;width:${at(hi)-at(lo)}%"></i><u style="left:${at(n)}%"></u></div>
+    <div>Yours: <strong>${val}</strong>. Good range: ${lo}${u} to ${hi}${u}.</div>${ok?good:fix}</div>`);};
   const knee=f=>angle(f.p[k.fh],f.p[k.fk],f.p[k.fa]);
   const k1=knee(F),k2=knee(R);
   add('Front knee at release',`${k2.toFixed(0)}°`,k2>=150,'Firm front leg, which helps turn run-up speed into ball speed.','Soft front leg leaks pace. Build strength with split squats and drop landings, and practise 3-step bowling while “bowling over a braced leg”.');
@@ -134,7 +152,7 @@ function report(){
   add('Trunk tilt at release (side view)',`${l2.toFixed(0)}°`,l2>=20&&l2<=55,'Good drive of the chest over the front leg.',l2<20?'Upright at release. Drive the chest and non-bowling arm down towards the target.':'Folding a long way forward. Check balance, and keep your eyes level and on the target.');
   add('Trunk tilt at back foot landing',`${l1.toFixed(0)}°`,l1<=20,'Balanced, stacked position.','You are well off vertical at landing. Practise a tall jump into the crease.');
   if($('view').value==='front'){const t=lean(R.p);
-    out.push(`<div class="m ${t<=45?'':'bad'}"><b><span>Sideways trunk bend at release</span><span>${t.toFixed(0)}°</span></b>${t<=45?'Trunk bend looks moderate.':'Large sideways bend, which can load the lower back. Ask a coach to check it.'}</div>`);
+    add('Side bend',`${t.toFixed(0)}°`,t<=45,'Side bend looks moderate.','A large side bend can load the lower back. Ask a coach to check it.');
     out.push('<p><small>Knee bracing, forward trunk drive and stride length need a side-on clip.</small></p>');}
   const H=Math.max(...frames.filter(f=>f.p).map(f=>(f.p[27].y+f.p[28].y)/2-f.p[0].y));
   const stride=Math.abs(F.p[k.fa].x-F.p[k.ba].x)/H;
@@ -149,6 +167,15 @@ function report(){
   if(frames[h].w&&R.w){const ext=flex(frames[h])-flex(R);
     add('Elbow straightening (rough screen)',`${Math.max(0,ext).toFixed(0)}°`,ext<=15,'No large change seen. This is not proof of a legal action.','Above the 15° limit in this estimate, which may well be camera error. Re-film at high frame rate, and ask a qualified coach if it repeats.');}
   out.push(`<p><small>Back foot to release: ${(R.t-B.t).toFixed(2)} s of clip time. Target ranges are general coaching guides, not personal standards. Hip–shoulder separation and mixed actions need a front or overhead view and are not measured. Head offset from feet: ${(head*100).toFixed(0)}%.</small></p>`);
+  // style example: chosen from bowling type and arm height only
+  const spin=$('type').value==='spin';
+  const P=spin?(arm<=20?['Anil Kumble','high-arm leg spin','619 at 29.65','337 at 30.89']:['Shane Warne','leg spin with a slightly lower arm','708 at 25.41','293 at 25.73'])
+   :arm>40?['Lasith Malinga','round-arm pace','101 at 33.15','338 at 28.87']
+   :arm<=20?['Glenn McGrath','tall, high-arm pace','563 at 21.64','381 at 22.02']
+   :['Dale Steyn','pace with a slightly angled arm','439 at 22.95','196 at 25.95'];
+  out.unshift(`<div class="m"><b><span>Style example: ${P[0]}</span></b>Known for ${P[1]}.
+  <table><tr><th>Career</th><th>Wickets at average</th></tr><tr><td>Tests</td><td>${P[2]}</td></tr><tr><td>One-day internationals</td><td>${P[3]}</td></tr></table>
+  <small>Picked only from pace or spin and your arm height (${arm.toFixed(0)}°). It is not a full match of the action. Average means runs given per wicket, so lower is better.</small></div>`);
   $('out').innerHTML=out.join('');
 }
 let want=0, drawing=false;
@@ -164,5 +191,6 @@ async function show(i){
 $('scrub').oninput=e=>show(+e.target.value);
 document.querySelectorAll('[data-k]').forEach(b=>b.onclick=()=>{ev[b.dataset.k]=+$('scrub').value;report();});
 $('view').onchange=()=>{if(frames.length)report();};
+$('type').onchange=()=>{if(frames.length)report();};
 $('arm').onchange=()=>{if(frames.length){guess();show(ev.rel);report();}};
 </script></body></html>
